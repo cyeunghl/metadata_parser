@@ -1,12 +1,21 @@
 """Streamlit app for converting example metadata CSV to Pl1_metadata format."""
 
 import io
+import re
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
-from antibody_config import ANTIBODY_OPTIONS, CLONE_ANTIBODY_OPTIONS, get_channel
+from antibody_config import (
+    BEAD_ANTIBODY_OPTIONS,
+    CLONE_ANTIBODY_OPTIONS,
+    UNSTAINED_ANTIBODY,
+    assayed_channels,
+    format_channels,
+    get_channel,
+)
 from cell_lines import load_tracker_csv, suggest_tracker_id, tracker_label
 from converter import ConversionConfig, convert
 from parser import (
@@ -45,8 +54,10 @@ def _init_session_state(parsed_rows) -> None:
 
     if "bead_prefix_antibody_map" not in st.session_state:
         st.session_state.bead_prefix_antibody_map = {}
-    if "bead_base" not in st.session_state:
-        st.session_state.bead_base = ""
+    if "bead_base_map" not in st.session_state:
+        st.session_state.bead_base_map = {}
+    if "suffix_unstained_channels_map" not in st.session_state:
+        st.session_state.suffix_unstained_channels_map = {}
     if "cell_line_tracker" not in st.session_state:
         st.session_state.cell_line_tracker = None
     if "last_tracker_name" not in st.session_state:
@@ -195,6 +206,49 @@ def _render_prefix_assignment(prefixes: list[str], tracker_df: pd.DataFrame | No
                 st.markdown("**tracker**")
 
 
+def _sanitize_output_filename(filename: str) -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*]', "", filename.strip())
+    if not cleaned:
+        cleaned = f"{date.today():%Y%m%d}_metadata.csv"
+    if not cleaned.lower().endswith(".csv"):
+        cleaned = f"{cleaned}.csv"
+    return cleaned
+
+
+def _render_unstained_channel_controls(suffix: str, assayed: list[str]) -> None:
+    current = st.session_state.suffix_unstained_channels_map.get(suffix, [])
+    current = [channel for channel in current if channel in assayed]
+
+    if not assayed:
+        st.caption("No assayed channels detected from other suffix assignments.")
+        st.session_state.suffix_unstained_channels_map[suffix] = []
+        return
+
+    select_all = st.checkbox(
+        "All assayed channels",
+        value=set(current) == set(assayed) and bool(current),
+        key=f"unstained_all_{suffix}",
+    )
+
+    if select_all:
+        selected = assayed[:]
+    else:
+        selected = []
+        channel_cols = st.columns(len(assayed))
+        for index, channel in enumerate(assayed):
+            with channel_cols[index]:
+                if st.checkbox(
+                    channel,
+                    value=channel in current,
+                    key=f"unstained_{suffix}_{channel}",
+                ):
+                    selected.append(channel)
+
+    st.session_state.suffix_unstained_channels_map[suffix] = selected
+    if selected:
+        st.caption(f"Unstained channels: {format_channels(selected)}")
+
+
 def main() -> None:
     st.set_page_config(page_title="Metadata Converter", layout="wide")
     st.title("Metadata Converter")
@@ -256,53 +310,93 @@ def main() -> None:
                 )
                 st.session_state.suffix_antibody_map[suffix] = antibody
             with cols[2]:
-                channel = get_channel(antibody) if antibody else ""
-                st.text(channel or "—")
+                if antibody == UNSTAINED_ANTIBODY:
+                    preview_channels = st.session_state.suffix_unstained_channels_map.get(suffix, [])
+                    st.text(format_channels(preview_channels) or "—")
+                else:
+                    channel = get_channel(antibody) if antibody else ""
+                    st.text(channel or "—")
 
-        with st.expander("Notes per suffix (optional)"):
-            for suffix in clone_suffixes:
-                notes = st.text_input(
-                    f"Notes for suffix {suffix}",
-                    value=st.session_state.suffix_notes_map.get(suffix, ""),
-                    key=f"suffix_notes_{suffix}",
-                )
-                st.session_state.suffix_notes_map[suffix] = notes
+        assayed = assayed_channels(st.session_state.suffix_antibody_map)
+        unstained_suffixes = [
+            suffix
+            for suffix in clone_suffixes
+            if st.session_state.suffix_antibody_map.get(suffix) == UNSTAINED_ANTIBODY
+        ]
+
+        if unstained_suffixes:
+            st.markdown("**Unstained controls (HB-44976)**")
+            st.caption(
+                "Select unstained channels per suffix. Only channels assayed by other "
+                "suffix antibodies are shown (APC, PE, FITC)."
+            )
+            for suffix in unstained_suffixes:
+                st.markdown(f"Suffix `{suffix}`")
+                _render_unstained_channel_controls(suffix, assayed)
+
+        manual_note_suffixes = [
+            suffix
+            for suffix in clone_suffixes
+            if st.session_state.suffix_antibody_map.get(suffix) != UNSTAINED_ANTIBODY
+        ]
+        if manual_note_suffixes:
+            with st.expander("Notes per suffix (optional)"):
+                for suffix in manual_note_suffixes:
+                    notes = st.text_input(
+                        f"Notes for suffix {suffix}",
+                        value=st.session_state.suffix_notes_map.get(suffix, ""),
+                        key=f"suffix_notes_{suffix}",
+                    )
+                    st.session_state.suffix_notes_map[suffix] = notes
 
     if bead_prefixes:
         st.subheader("Bead Settings")
-        st.session_state.bead_base = st.text_input(
-            "Bead base ID",
-            value=st.session_state.bead_base,
-            placeholder="e.g. 17847",
-            help="Sample/CellLine will be generated as base/0, base/1, … per bead prefix group.",
-        )
+        st.caption("Assign antibody and bead base/lot ID per bead prefix.")
 
-        st.markdown("**Bead prefix → Antibody**")
         for prefix in sorted(bead_prefixes):
-            cols = st.columns([2, 2, 2])
+            cols = st.columns([2, 2, 2, 2])
             with cols[0]:
                 st.text(prefix)
             with cols[1]:
                 current = st.session_state.bead_prefix_antibody_map.get(prefix, "")
                 antibody = st.selectbox(
                     "Antibody",
-                    options=[""] + ANTIBODY_OPTIONS,
-                    index=ANTIBODY_OPTIONS.index(current) + 1 if current in ANTIBODY_OPTIONS else 0,
+                    options=[""] + BEAD_ANTIBODY_OPTIONS,
+                    index=(
+                        BEAD_ANTIBODY_OPTIONS.index(current) + 1
+                        if current in BEAD_ANTIBODY_OPTIONS
+                        else 0
+                    ),
                     key=f"bead_antibody_{prefix}",
                     label_visibility="collapsed",
                 )
                 st.session_state.bead_prefix_antibody_map[prefix] = antibody
             with cols[2]:
+                base = st.text_input(
+                    "Bead base ID",
+                    value=st.session_state.bead_base_map.get(prefix, ""),
+                    key=f"bead_base_{prefix}",
+                    label_visibility="collapsed",
+                    placeholder="e.g. 17847",
+                )
+                st.session_state.bead_base_map[prefix] = base
+            with cols[3]:
                 channel = get_channel(antibody) if antibody else ""
                 st.text(channel or "—")
 
     st.subheader("Preview & Export")
+    default_output_name = f"{date.today():%Y%m%d}_metadata.csv"
+    output_filename = _sanitize_output_filename(
+        st.text_input("Output filename", value=default_output_name)
+    )
+
     config = ConversionConfig(
         prefix_sample_map=st.session_state.prefix_sample_map,
         suffix_antibody_map=st.session_state.suffix_antibody_map,
         bead_prefix_antibody_map=st.session_state.bead_prefix_antibody_map,
-        bead_base=st.session_state.bead_base,
+        bead_base_map=st.session_state.bead_base_map,
         suffix_notes_map=st.session_state.suffix_notes_map,
+        suffix_unstained_channels_map=st.session_state.suffix_unstained_channels_map,
     )
 
     output_df, warnings = convert(parsed_rows, config)
@@ -315,9 +409,9 @@ def main() -> None:
     csv_buffer = io.StringIO()
     output_df.to_csv(csv_buffer, index=False)
     st.download_button(
-        label="Download Pl1_metadata.csv",
+        label=f"Download {output_filename}",
         data=csv_buffer.getvalue(),
-        file_name="Pl1_metadata.csv",
+        file_name=output_filename,
         mime="text/csv",
     )
 

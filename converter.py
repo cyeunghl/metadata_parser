@@ -4,7 +4,12 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from antibody_config import get_channel
+from antibody_config import (
+    UNSTAINED_ANTIBODY,
+    UNSTAINED_NOTE,
+    format_channels,
+    get_channel,
+)
 from parser import ParsedRow, is_bead_sample
 
 
@@ -17,8 +22,9 @@ class ConversionConfig:
     prefix_sample_map: dict[str, str]
     suffix_antibody_map: dict[str, str]
     bead_prefix_antibody_map: dict[str, str]
-    bead_base: str
+    bead_base_map: dict[str, str]
     suffix_notes_map: dict[str, str]
+    suffix_unstained_channels_map: dict[str, list[str]]
 
 
 def generate_well_ids(count: int) -> list[str]:
@@ -52,6 +58,18 @@ def _bead_index_within_prefix(rows: list[ParsedRow]) -> dict[str, int]:
     return indices
 
 
+def _clone_channel_and_notes(
+    suffix: str,
+    antibody: str,
+    config: ConversionConfig,
+) -> tuple[str, str]:
+    if antibody == UNSTAINED_ANTIBODY:
+        checked = config.suffix_unstained_channels_map.get(suffix, [])
+        return format_channels(checked), UNSTAINED_NOTE if checked else ""
+
+    return (get_channel(antibody) if antibody else ""), config.suffix_notes_map.get(suffix, "").strip()
+
+
 def collect_mapping_warnings(rows: list[ParsedRow], config: ConversionConfig) -> list[str]:
     """Return warnings for missing or incomplete mappings."""
     warnings: list[str] = []
@@ -73,13 +91,15 @@ def collect_mapping_warnings(rows: list[ParsedRow], config: ConversionConfig) ->
         for suffix in suffixes:
             if not config.suffix_antibody_map.get(suffix, "").strip():
                 warnings.append(f"Missing Antibody mapping for suffix: {suffix}")
+            elif config.suffix_antibody_map.get(suffix, "").strip() == UNSTAINED_ANTIBODY:
+                if not config.suffix_unstained_channels_map.get(suffix):
+                    warnings.append(f"No unstained channels selected for suffix: {suffix}")
 
     for prefix in bead_prefixes:
         if not config.bead_prefix_antibody_map.get(prefix, "").strip():
             warnings.append(f"Missing Antibody mapping for bead prefix: {prefix}")
-
-    if bead_prefixes and not config.bead_base.strip():
-        warnings.append("Bead base ID not set (bead prefixes present).")
+        if not config.bead_base_map.get(prefix, "").strip():
+            warnings.append(f"Missing bead base ID for bead prefix: {prefix}")
 
     return warnings
 
@@ -102,26 +122,27 @@ def convert(rows: list[ParsedRow], config: ConversionConfig) -> tuple[pd.DataFra
     ordered_rows = clone_rows + bead_rows
 
     bead_indices = _bead_index_within_prefix(bead_rows)
-    bead_base = config.bead_base.strip()
     output_rows: list[dict[str, str]] = []
 
     for row in ordered_rows:
         if row.prefix in bead_prefixes:
             index = bead_indices[row.fcs_file]
-            sample = f"{bead_base}/{index}" if bead_base else ""
+            base = config.bead_base_map.get(row.prefix, "").strip()
+            sample = f"{base}/{index}" if base else ""
             antibody = config.bead_prefix_antibody_map.get(row.prefix, "").strip()
+            channel = get_channel(antibody) if antibody else ""
             notes = ""
         else:
             sample = config.prefix_sample_map.get(row.prefix, "").strip()
             antibody = config.suffix_antibody_map.get(row.suffix, "").strip()
-            notes = config.suffix_notes_map.get(row.suffix, "").strip()
+            channel, notes = _clone_channel_and_notes(row.suffix, antibody, config)
 
         output_rows.append(
             {
                 "FCSFile": row.fcs_file,
                 "Sample/CellLine": sample,
                 "Antibody": antibody,
-                "Channel": get_channel(antibody) if antibody else "",
+                "Channel": channel,
                 "Notes": notes,
                 "WellID": "",
             }
