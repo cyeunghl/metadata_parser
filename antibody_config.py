@@ -5,6 +5,9 @@ ANTIBODY_CHANNEL_MAP: dict[str, str] = {
     "TROP2": "PE",
     "ABCB1": "PE",
     "ABCG2": "PE",
+    "NAPI2B": "PE",
+    "CDH17": "APC",
+    "B7H4": "PE",
     "HB-44976": "APC, PE",
 }
 
