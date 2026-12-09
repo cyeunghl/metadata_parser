@@ -6,8 +6,11 @@ from dataclasses import dataclass
 import pandas as pd
 
 FCS_PATTERN = re.compile(
-    r"^(?P<prefix>.+?)(?P<date>\d{4}-\d{2}-\d{2})\.(?P<suffix>\d+)\.fcs$"
+    r"^(?P<prefix>.+?)(?:_(?P<well>[A-Ha-h](?:0?[1-9]|1[0-2]))_)?"
+    r"(?P<date>\d{4}-\d{2}-\d{2})\.(?P<suffix>\d+)\.fcs$"
 )
+
+WELL_PATTERN = re.compile(r"^(?P<row>[A-H])(?P<col>\d{1,2})$")
 
 BEAD_SAMPLE_PATTERN = re.compile(r"^beads?$", re.IGNORECASE)
 
@@ -18,6 +21,7 @@ class ParsedRow:
     prefix: str
     date: str
     suffix: str
+    well: str = ""
 
     @property
     def suffix_int(self) -> int:
@@ -29,16 +33,25 @@ def is_bead_sample(value: str) -> bool:
     return bool(BEAD_SAMPLE_PATTERN.match(value.strip()))
 
 
+def normalize_well(well: str) -> str:
+    """Canonicalize a well token to the A1..H12 form generate_well_ids emits."""
+    match = WELL_PATTERN.match(well.strip().upper())
+    if not match:
+        return ""
+    return f"{match.group('row')}{int(match.group('col'))}"
+
+
 def parse_fcs_filename(filename: str) -> ParsedRow | None:
-    """Parse a single FCS filename into prefix, date, and suffix."""
+    """Parse a single FCS filename into prefix, optional well, date, and suffix."""
     match = FCS_PATTERN.match(filename.strip())
     if not match:
         return None
     return ParsedRow(
         fcs_file=filename.strip(),
-        prefix=match.group("prefix"),
+        prefix=match.group("prefix").rstrip("_"),
         date=match.group("date"),
         suffix=match.group("suffix"),
+        well=normalize_well(match.group("well") or ""),
     )
 
 
@@ -86,6 +99,7 @@ def rows_to_dataframe(rows: list[ParsedRow]) -> pd.DataFrame:
             {
                 "FCSFile": row.fcs_file,
                 "prefix": row.prefix,
+                "well": row.well,
                 "date": row.date,
                 "suffix": row.suffix,
             }

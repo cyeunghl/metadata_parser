@@ -95,6 +95,18 @@ def collect_mapping_warnings(rows: list[ParsedRow], config: ConversionConfig) ->
                 if not config.suffix_unstained_channels_map.get(suffix):
                     warnings.append(f"No unstained channels selected for suffix: {suffix}")
 
+    wells_seen: dict[str, str] = {}
+    for row in rows:
+        if not row.well:
+            continue
+        if row.well in wells_seen:
+            warnings.append(
+                f"Duplicate well {row.well} in filenames: "
+                f"{wells_seen[row.well]} and {row.fcs_file}"
+            )
+        else:
+            wells_seen[row.well] = row.fcs_file
+
     for prefix in bead_prefixes:
         if not config.bead_prefix_antibody_map.get(prefix, "").strip():
             warnings.append(f"Missing Antibody mapping for bead prefix: {prefix}")
@@ -144,7 +156,7 @@ def convert(rows: list[ParsedRow], config: ConversionConfig) -> tuple[pd.DataFra
                 "Antibody": antibody,
                 "Channel": channel,
                 "Notes": notes,
-                "WellID": "",
+                "WellID": row.well,
             }
         )
 
@@ -153,8 +165,10 @@ def convert(rows: list[ParsedRow], config: ConversionConfig) -> tuple[pd.DataFra
             f"Output has {len(output_rows)} rows but only {MAX_WELLS} wells are available."
         )
 
-    well_ids = generate_well_ids(len(output_rows))
-    for i, well_id in enumerate(well_ids):
-        output_rows[i]["WellID"] = well_id
+    used = {r["WellID"] for r in output_rows if r["WellID"]}
+    spare = [well for well in generate_well_ids(MAX_WELLS) if well not in used]
+    for output_row in output_rows:
+        if not output_row["WellID"]:
+            output_row["WellID"] = spare.pop(0) if spare else ""
 
     return pd.DataFrame(output_rows, columns=OUTPUT_COLUMNS), warnings

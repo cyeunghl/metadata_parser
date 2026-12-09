@@ -29,6 +29,7 @@ from parser import (
 DEFAULT_TRACKER_FILE = Path(__file__).parent / "20260625_Tracker - Sheet1.csv"
 OTHER_OPTION = "__other__"
 BEAD_OPTIONS = ["bead", "beads"]
+BEAD_PREFIX_PATTERN = re.compile(r"beads?$", re.IGNORECASE)
 
 def _init_session_state(parsed_rows) -> None:
     prefixes = unique_prefixes(parsed_rows)
@@ -70,6 +71,8 @@ def _apply_tracker_suggestions(prefixes: list[str], tracker_df: pd.DataFrame) ->
             suggested = suggest_tracker_id(prefix, tracker_df)
             if suggested:
                 st.session_state.prefix_sample_map[prefix] = suggested
+            elif BEAD_PREFIX_PATTERN.search(prefix):
+                st.session_state.prefix_sample_map[prefix] = "beads"
 
 
 def _load_tracker(source, name: str, prefixes: list[str]) -> pd.DataFrame | None:

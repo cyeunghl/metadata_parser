@@ -11,8 +11,11 @@ Convert a source metadata CSV (FCS filenames from the cytometer export) into `Pl
 **Input file requirements**
 
 - CSV with `.fcs` filenames in the first column
-- Filenames follow the pattern: `{prefix}{YYYY-MM-DD}.{number}.fcs`  
-  Example: `Clone12026-06-02.0001.fcs`
+- Filenames follow either pattern:
+  - `{prefix}_{well}_{YYYY-MM-DD}.{number}.fcs` — Example: `ASPC1_A1_2026-12-09.0001.fcs`
+  - `{prefix}{YYYY-MM-DD}.{number}.fcs` — Example: `Clone12026-06-02.0001.fcs`
+
+  The well token is optional and must be a real 96-well coordinate (`A`–`H` row, column `1`–`12`). When present it becomes the row's **WellID** in the output.
 
 **What you need ready**
 
@@ -41,7 +44,8 @@ The app opens in your browser.
 
 **Check the Parse Preview table.** You should see each FCS file split into:
 
-- `prefix` — text before the date (e.g. `Clone1`, `HER2 Beads`)
+- `prefix` — text before the well/date (e.g. `ASPC1`, `Clone1`, `cMET beads`)
+- `well` — well parsed from the filename (e.g. `A1`, `B12`); blank when the filename has none
 - `date` — delimiter (e.g. `2026-06-02`)
 - `suffix` — number after the date (e.g. `0001`)
 
@@ -53,7 +57,7 @@ If no rows appear, confirm filenames match the expected pattern.
 
 The bundled tracker (`20260625_Tracker - Sheet1.csv`) loads automatically when present. Upload a different CSV to replace it.
 
-Columns required: `TrackerCellLine`, `TrackerID`.
+Columns required: `TrackerCellLine`, `TrackerID`. A raw Tracker export with `Cell Line` / `Batch` headers must have those columns renamed before upload.
 
 - Prefixes that match `TrackerCellLine` (e.g. `CALU6`) are auto-filled with the corresponding `TrackerID`.
 
@@ -99,7 +103,7 @@ For clone prefixes, assign an antibody to each **suffix** (e.g. `0001`, `0002`, 
 | 0004   | ABCG2            | PE             |
 | 0005   | HB-44976         | Selected unstained channels |
 
-Clone rows also support **cMET** → FITC.
+Clone rows also support **cMET** → FITC and **GPA33** → APC.
 
 Channel fills in automatically for non-unstained suffixes.
 
@@ -122,7 +126,7 @@ If any prefix is marked as bead, a **Bead Settings** section appears.
 
 For each bead prefix, assign:
 
-1. **Antibody** (HER2, TROP2, ABCB1, ABCG2, cMET, …)
+1. **Antibody** (HER2, TROP2, ABCB1, ABCG2, cMET, GPA33, …)
 2. **Bead base ID** — lot/base identifier for that prefix (e.g. HER2 Beads → `17847`, cMET Beads → `18200`)
 
 | Bead prefix   | Example antibody | Example base ID |
@@ -151,7 +155,9 @@ For each bead prefix, assign:
 **Output behavior**
 
 - Clone rows appear first, then bead rows.
-- **WellID** is assigned sequentially: `A1`, `A2`, `A3`, … through the 96-well plate.
+- **WellID** comes from the filename when it carries a well token (e.g. `ASPC1_B8_…` → `B8`).
+- Files with no well token are assigned sequentially (`A1`, `A2`, `A3`, …), skipping any well already claimed from a filename, so the two never collide.
+- If two filenames claim the same well, a warning lists both — fix the export rather than ignoring it.
 - A warning appears if there are more than 96 rows.
 
 ---
