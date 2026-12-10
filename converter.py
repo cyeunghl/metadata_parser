@@ -10,7 +10,7 @@ from antibody_config import (
     format_channels,
     get_channel,
 )
-from parser import ParsedRow, is_bead_sample
+from parser import KEY_BY_ROW, KEY_BY_SUFFIX, ParsedRow, is_bead_sample
 
 
 OUTPUT_COLUMNS = ["FCSFile", "Sample/CellLine", "Antibody", "Channel", "Notes", "WellID"]
@@ -25,6 +25,7 @@ class ConversionConfig:
     bead_base_map: dict[str, str]
     suffix_notes_map: dict[str, str]
     suffix_unstained_channels_map: dict[str, list[str]]
+    key_mode: str = KEY_BY_SUFFIX
 
 
 def generate_well_ids(count: int) -> list[str]:
@@ -86,14 +87,30 @@ def collect_mapping_warnings(rows: list[ParsedRow], config: ConversionConfig) ->
     }
     clone_prefixes = prefixes - bead_prefixes
 
+    label = "well row" if config.key_mode == KEY_BY_ROW else "suffix"
+
     if clone_prefixes:
-        suffixes = {row.suffix for row in rows if row.prefix in clone_prefixes}
-        for suffix in suffixes:
-            if not config.suffix_antibody_map.get(suffix, "").strip():
-                warnings.append(f"Missing Antibody mapping for suffix: {suffix}")
-            elif config.suffix_antibody_map.get(suffix, "").strip() == UNSTAINED_ANTIBODY:
-                if not config.suffix_unstained_channels_map.get(suffix):
-                    warnings.append(f"No unstained channels selected for suffix: {suffix}")
+        clone_rows = [row for row in rows if row.prefix in clone_prefixes]
+
+        if config.key_mode == KEY_BY_ROW:
+            for row in clone_rows:
+                if not row.well_row:
+                    warnings.append(
+                        f"No well in filename, so no antibody can be assigned "
+                        f"in well-row mode: {row.fcs_file}"
+                    )
+
+        keys = {
+            key
+            for key in (row.antibody_key(config.key_mode) for row in clone_rows)
+            if key
+        }
+        for key in sorted(keys):
+            if not config.suffix_antibody_map.get(key, "").strip():
+                warnings.append(f"Missing Antibody mapping for {label}: {key}")
+            elif config.suffix_antibody_map.get(key, "").strip() == UNSTAINED_ANTIBODY:
+                if not config.suffix_unstained_channels_map.get(key):
+                    warnings.append(f"No unstained channels selected for {label}: {key}")
 
     wells_seen: dict[str, str] = {}
     for row in rows:
@@ -146,8 +163,9 @@ def convert(rows: list[ParsedRow], config: ConversionConfig) -> tuple[pd.DataFra
             notes = ""
         else:
             sample = config.prefix_sample_map.get(row.prefix, "").strip()
-            antibody = config.suffix_antibody_map.get(row.suffix, "").strip()
-            channel, notes = _clone_channel_and_notes(row.suffix, antibody, config)
+            key = row.antibody_key(config.key_mode)
+            antibody = config.suffix_antibody_map.get(key, "").strip() if key else ""
+            channel, notes = _clone_channel_and_notes(key, antibody, config)
 
         output_rows.append(
             {

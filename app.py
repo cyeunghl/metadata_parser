@@ -19,11 +19,16 @@ from antibody_config import (
 from cell_lines import load_tracker_csv, suggest_tracker_id, tracker_label
 from converter import ConversionConfig, convert
 from parser import (
+    KEY_BY_ROW,
+    KEY_BY_SUFFIX,
     is_bead_sample,
     parse_metadata,
     rows_to_dataframe,
+    suggest_key_mode,
+    unique_antibody_keys,
     unique_prefixes,
     unique_suffixes,
+    unique_well_rows,
 )
 
 DEFAULT_TRACKER_FILE = Path(__file__).parent / "20260625_Tracker - Sheet1.csv"
@@ -33,7 +38,7 @@ BEAD_PREFIX_PATTERN = re.compile(r"beads?$", re.IGNORECASE)
 
 def _init_session_state(parsed_rows) -> None:
     prefixes = unique_prefixes(parsed_rows)
-    suffixes = unique_suffixes(parsed_rows)
+    suffixes = unique_suffixes(parsed_rows) + unique_well_rows(parsed_rows)
 
     if "prefix_sample_map" not in st.session_state:
         st.session_state.prefix_sample_map = {p: "" for p in prefixes}
@@ -59,6 +64,8 @@ def _init_session_state(parsed_rows) -> None:
         st.session_state.bead_base_map = {}
     if "suffix_unstained_channels_map" not in st.session_state:
         st.session_state.suffix_unstained_channels_map = {}
+    if "key_mode" not in st.session_state:
+        st.session_state.key_mode = suggest_key_mode(parsed_rows)
     if "cell_line_tracker" not in st.session_state:
         st.session_state.cell_line_tracker = None
     if "last_tracker_name" not in st.session_state:
@@ -288,13 +295,38 @@ def main() -> None:
     clone_prefixes = [p for p in prefixes if p not in bead_prefixes]
 
     suffixes = unique_suffixes(parsed_rows)
-    clone_suffixes = sorted(
-        {row.suffix for row in parsed_rows if row.prefix in clone_prefixes},
-        key=int,
-    )
+    clone_parsed_rows = [row for row in parsed_rows if row.prefix in clone_prefixes]
+
+    if clone_parsed_rows:
+        st.subheader("Antibody assignment (clone rows)")
+        mode_labels = {
+            KEY_BY_SUFFIX: "By suffix (0001, 0002, …)",
+            KEY_BY_ROW: "By plate row (A1, A2, A3 … all share one antibody)",
+        }
+        detected = suggest_key_mode(clone_parsed_rows)
+        mode_options = [KEY_BY_SUFFIX, KEY_BY_ROW]
+        st.session_state.key_mode = st.radio(
+            "Assign antibody",
+            options=mode_options,
+            index=mode_options.index(st.session_state.key_mode),
+            format_func=lambda option: mode_labels[option]
+            + ("  ← detected" if option == detected else ""),
+            horizontal=True,
+            help="Suffix: each acquisition number gets its antibody. "
+            "Plate row: every well in row A shares one antibody, row B another, and so on.",
+        )
+
+    key_mode = st.session_state.key_mode
+    key_noun = "well row" if key_mode == KEY_BY_ROW else "suffix"
+    clone_suffixes = unique_antibody_keys(clone_parsed_rows, key_mode)
+
+    if clone_parsed_rows and not clone_suffixes:
+        st.warning(
+            f"No {key_noun} values found in the clone filenames. "
+            "Switch modes, or check the filename format."
+        )
 
     if clone_suffixes:
-        st.subheader("Suffix → Antibody (clone rows)")
         for suffix in clone_suffixes:
             cols = st.columns([1, 2, 2])
             with cols[0]:
@@ -304,7 +336,7 @@ def main() -> None:
                     "Antibody",
                     options=[""] + CLONE_ANTIBODY_OPTIONS,
                     index=(
-                        CLONE_ANTIBODY_OPTIONS.index(st.session_state.suffix_antibody_map[suffix]) + 1
+                        CLONE_ANTIBODY_OPTIONS.index(st.session_state.suffix_antibody_map.get(suffix, "")) + 1
                         if st.session_state.suffix_antibody_map.get(suffix) in CLONE_ANTIBODY_OPTIONS
                         else 0
                     ),
@@ -330,11 +362,11 @@ def main() -> None:
         if unstained_suffixes:
             st.markdown("**Unstained controls (HB-44976)**")
             st.caption(
-                "Select unstained channels per suffix. Only channels assayed by other "
-                "suffix antibodies are shown (APC, PE, FITC)."
+                f"Select unstained channels per {key_noun}. Only channels assayed by "
+                f"other {key_noun} antibodies are shown (APC, PE, FITC)."
             )
             for suffix in unstained_suffixes:
-                st.markdown(f"Suffix `{suffix}`")
+                st.markdown(f"{key_noun.capitalize()} `{suffix}`")
                 _render_unstained_channel_controls(suffix, assayed)
 
         manual_note_suffixes = [
@@ -343,10 +375,10 @@ def main() -> None:
             if st.session_state.suffix_antibody_map.get(suffix) != UNSTAINED_ANTIBODY
         ]
         if manual_note_suffixes:
-            with st.expander("Notes per suffix (optional)"):
+            with st.expander(f"Notes per {key_noun} (optional)"):
                 for suffix in manual_note_suffixes:
                     notes = st.text_input(
-                        f"Notes for suffix {suffix}",
+                        f"Notes for {key_noun} {suffix}",
                         value=st.session_state.suffix_notes_map.get(suffix, ""),
                         key=f"suffix_notes_{suffix}",
                     )
@@ -400,6 +432,7 @@ def main() -> None:
         bead_base_map=st.session_state.bead_base_map,
         suffix_notes_map=st.session_state.suffix_notes_map,
         suffix_unstained_channels_map=st.session_state.suffix_unstained_channels_map,
+        key_mode=st.session_state.key_mode,
     )
 
     output_df, warnings = convert(parsed_rows, config)

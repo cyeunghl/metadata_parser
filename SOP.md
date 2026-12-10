@@ -91,11 +91,23 @@ Examples:
 
 ---
 
-## Step 5: Map Suffixes → Antibody (Clone Rows Only)
+## Step 5: Map Antibodies (Clone Rows Only)
 
-For clone prefixes, assign an antibody to each **suffix** (e.g. `0001`, `0002`, …).
+Pick how antibodies are keyed, then assign one per key. The app preselects the
+mode that fits your files and marks it **← detected**; override it freely.
 
-| Suffix | Typical antibody | Channel (auto) |
+| Mode | Key | Use when |
+|------|-----|----------|
+| **By suffix** | `0001`, `0002`, … | Each acquisition number is a different antibody (the classic layout). |
+| **By plate row** | `A`, `B`, `C`, … | A whole plate row shares one antibody — every well in row A is the same stain, row B another. |
+
+In **plate row** mode, `A1`, `A2`, `A3` … all take the row-`A` antibody regardless of
+cell line. A clone file with no well token in its name cannot be keyed this way: it
+gets a blank antibody and a warning naming the file.
+
+For clone prefixes, assign an antibody to each key.
+
+| Key | Typical antibody | Channel (auto) |
 |--------|------------------|----------------|
 | 0001   | HER2             | APC            |
 | 0002   | TROP2            | PE             |
